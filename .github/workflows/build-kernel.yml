@@ -1,0 +1,84 @@
+
+name: NetHunter V4 - Preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout build repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential bc bison flex \
+            libssl-dev libelf-dev libncurses-dev \
+            gcc-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi \
+            device-tree-compiler git wget cpio \
+            rsync python3
+
+      - name: Download kernel sources
+        run: |
+          git init kernel
+          cd kernel
+          git remote add origin https://github.com/V0lk3n/nethunter_kernel_oneplus_sm8150.git
+          git fetch --depth=1 origin nethunter-lineage-23.2
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse --short=12 HEAD)" = "d5dee6f73a66"
+          git submodule update --init --recursive --depth=1
+          git rev-parse HEAD
+          git submodule status --recursive
+
+      - name: Download Clang
+        run: |
+          mkdir -p toolchains
+          wget -O clang.tar.gz \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/f8439f0628d799092dd07df440a6334cab28939c/clang-r563880c.tar.gz"
+          tar -xzf clang.tar.gz -C toolchains
+          echo "$GITHUB_WORKSPACE/toolchains/bin" >> "$GITHUB_PATH"
+          rm clang.tar.gz
+
+      - name: Check compiler
+        run: |
+          clang --version
+          ld.lld --version
+          df -h
+          free -h
+          nproc
+
+      - name: Prepare kernel configuration
+        run: |
+          cd kernel
+          mkdir -p out
+          tr -d '\r' < ../config-nethunter-v4.txt > out/.config
+          make ARCH=arm64 O=out \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_32=arm-linux-gnueabi- \
+            LLVM=1 LLVM_IAS=1 \
+            olddefconfig
+
+      - name: Validate boot configuration
+        run: |
+          cd kernel
+          grep -x 'CONFIG_INITRAMFS_IGNORE_SKIP_FLAG=y' out/.config
+          grep -x 'CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT=y' out/.config
+          grep -x 'CONFIG_RD_LZ4=y' out/.config
+          grep -x 'CONFIG_RD_GZIP=y' out/.config
+
+      - name: Upload validated configuration
+        uses: actions/upload-artifact@v4
+        with:
+          name: nethunter-v4-preflight
+          path: kernel/out/.config
+          include-hidden-files: true
+          retention-days: 7
