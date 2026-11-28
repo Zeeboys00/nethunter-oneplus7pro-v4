@@ -1,5 +1,5 @@
 
-name: NetHunter V4 - Preflight
+name: NetHunter V4 - Build
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 360
 
     steps:
       - name: Checkout build repository
@@ -81,4 +81,41 @@ jobs:
           name: nethunter-v4-preflight
           path: kernel/out/.config
           include-hidden-files: true
+          retention-days: 7
+
+      - name: Compile NetHunter V4 kernel
+        run: |
+          cd kernel
+          make -j"$(nproc)" \
+            ARCH=arm64 O=out \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_32=arm-linux-gnueabi- \
+            LLVM=1 LLVM_IAS=1 \
+            Image modules
+
+      - name: Prepare build artifacts
+        run: |
+          cd kernel
+          mkdir -p ../artifacts
+          cp out/arch/arm64/boot/Image ../artifacts/
+          cp out/.config ../artifacts/kernel-config.txt
+
+          make -s ARCH=arm64 O=out \
+            LLVM=1 LLVM_IAS=1 \
+            kernelrelease > ../artifacts/kernel-version.txt
+
+          git rev-parse HEAD > ../artifacts/source-commit.txt
+
+          find out -type f -name '*.ko' -print0 | \
+            tar --null -T - -czf ../artifacts/modules.tar.gz
+
+          cd ../artifacts
+          sha256sum Image modules.tar.gz kernel-config.txt > SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload compiled kernel
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetHunter-V4-Compiled
+          path: artifacts/
           retention-days: 7
